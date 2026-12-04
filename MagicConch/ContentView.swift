@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import UIKit
 
 struct MagicConchAnswer: Identifiable {
     let id = UUID()
@@ -58,7 +59,6 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
         didStartIntro = true
         configureSession()
 
-        // הפעלת מוזיקת הרקע בווליום עדין ברקע כבר מהרגע הראשון, ובמקביל דיבוב בובספוג בפתיחה
         startBackgroundMusic(volume: 0.35)
 
         if let introURL = findAudioURL(named: "spongebob_intro"),
@@ -110,7 +110,6 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        // החזרת מוזיקת הרקע לווליום רגיל לאחר סיום הדיבור
         bgPlayer?.volume = 0.65
     }
 
@@ -132,7 +131,6 @@ struct ContentView: View {
     @State private var bubbles: [Bubble] = []
     @State private var animateBubbles: Bool = false
 
-    // קואורדינטות ייחוס מתוך הרזולוציה המקורית 1080x2340
     private let refW: CGFloat = 1080.0
     private let refH: CGFloat = 2340.0
 
@@ -144,9 +142,16 @@ struct ContentView: View {
         MagicConchAnswer(text: "אני לא חושבת", spriteName: "ans_i_dont_think_so", audioFileName: "i_dont_think_so", yCenterRef: 1905.0)
     ]
 
+    private func loadBundleImage(_ name: String) -> UIImage? {
+        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+           let img = UIImage(contentsOfFile: url.path) {
+            return img
+        }
+        return UIImage(named: name)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            // התאמה פרופורציונלית לכל דגם אייפון (Fill עם יחס גובה-רוחב מדויק)
             let scale = max(geo.size.width / refW, geo.size.height / refH)
             let offsetX = (geo.size.width - refW * scale) / 2.0
             let offsetY = (geo.size.height - refH * scale) / 2.0
@@ -155,11 +160,8 @@ struct ContentView: View {
                 CGPoint(x: offsetX + rx * scale, y: offsetY + ry * scale)
             }
 
-            // מרכז הקונכייה (crop box: x=170..920, y=630..1750 -> center 545, 1190)
             let conchCenter = mapPoint(545.0, 1190.0)
-            // חור העיגון על הקונכייה: (548, 1047)
             let anchorPoint = mapPoint(548.0, 1047.0)
-            // מיקום הטבעת במצב מנוחה: (564, 976)
             let restingRing = mapPoint(564.0, 976.0)
             let ringPosition = CGPoint(
                 x: restingRing.x + dragOffset.width,
@@ -167,9 +169,8 @@ struct ContentView: View {
             )
 
             ZStack {
-                // 1. רקע מקורי נקי לחלוטין (ללא פרסומות) עם הכותרת "קונכיית הקסם"
-                if UIImage(named: "bg_clean") != nil {
-                    Image("bg_clean")
+                if let bgImg = loadBundleImage("bg_clean") {
+                    Image(uiImage: bgImg)
                         .resizable()
                         .frame(width: refW * scale, height: refH * scale)
                         .position(x: geo.size.width / 2.0, y: geo.size.height / 2.0)
@@ -178,15 +179,13 @@ struct ContentView: View {
                     Color(red: 0.10, green: 0.45, blue: 0.75).ignoresSafeArea()
                 }
 
-                // 2. הקונכייה המקורית במרכז
-                if UIImage(named: "conch_shell") != nil {
-                    Image("conch_shell")
+                if let conchImg = loadBundleImage("conch_shell") {
+                    Image(uiImage: conchImg)
                         .resizable()
                         .frame(width: 750.0 * scale, height: 1120.0 * scale)
                         .position(conchCenter)
                 }
 
-                // 3. חוט המשיכה הוורוד מחור העיגון אל הטבעת
                 Path { path in
                     path.move(to: anchorPoint)
                     path.addLine(to: ringPosition)
@@ -196,16 +195,14 @@ struct ContentView: View {
                     style: StrokeStyle(lineWidth: 11.0 * scale, lineCap: .round)
                 )
 
-                // נקודת החור הכהה על הקונכייה
                 Circle()
                     .fill(Color(red: 0.22, green: 0.14, blue: 0.16))
                     .frame(width: 14.0 * scale, height: 14.0 * scale)
                     .position(anchorPoint)
 
-                // 4. הטבעת הלבנה המקורית הניתנת לגרירה
                 Group {
-                    if UIImage(named: "pull_ring") != nil {
-                        Image("pull_ring")
+                    if let ringImg = loadBundleImage("pull_ring") {
+                        Image(uiImage: ringImg)
                             .resizable()
                             .frame(width: 76.0 * scale, height: 76.0 * scale)
                     } else {
@@ -233,7 +230,6 @@ struct ContentView: View {
                         }
                 )
 
-                // 5. בועות מים עולות
                 ForEach(bubbles) { bubble in
                     Circle()
                         .stroke(Color.white.opacity(0.80), lineWidth: 1.5)
@@ -250,10 +246,9 @@ struct ContentView: View {
                         )
                 }
 
-                // 6. טקסט התשובה המקורי בתחתית המסך
                 if let ans = currentAnswer {
                     Group {
-                        if let uiImg = UIImage(named: ans.spriteName) {
+                        if let uiImg = loadBundleImage(ans.spriteName) {
                             Image(uiImage: uiImg)
                                 .resizable()
                                 .frame(
