@@ -28,9 +28,9 @@ struct GlossyBubbleView: View {
                 .fill(
                     RadialGradient(
                         gradient: Gradient(colors: [
-                            Color.white.opacity(0.06),
-                            Color.white.opacity(0.22),
-                            Color.white.opacity(0.58)
+                            Color.white.opacity(0.03),
+                            Color.white.opacity(0.14),
+                            Color.white.opacity(0.46)
                         ]),
                         center: .center,
                         startRadius: diameter * 0.05,
@@ -38,13 +38,12 @@ struct GlossyBubbleView: View {
                     )
                 )
             Circle()
-                .stroke(Color.white.opacity(0.82), lineWidth: max(1.2, diameter * 0.04))
-            // ברק פנימי בחלק העליון-שמאלי של הבועה כמו במקור
+                .stroke(Color.white.opacity(0.88), lineWidth: max(1.4, diameter * 0.038))
             Circle()
-                .fill(Color.white.opacity(0.72))
-                .frame(width: diameter * 0.24, height: diameter * 0.16)
+                .fill(Color.white.opacity(0.75))
+                .frame(width: diameter * 0.22, height: diameter * 0.14)
                 .rotationEffect(.degrees(-32))
-                .offset(x: -diameter * 0.20, y: -diameter * 0.20)
+                .offset(x: -diameter * 0.21, y: -diameter * 0.21)
         }
         .frame(width: diameter, height: diameter)
     }
@@ -94,7 +93,6 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
         didStartIntro = true
         configureSession()
 
-        // בדיוק כמו במקור: קודם בובספוג מדבר לבד בשקט, ורק כשהוא מסיים מתחילה מוזיקת הרקע!
         if let introURL = findAudioURL(named: "spongebob_intro"),
            let player = try? AVAudioPlayer(contentsOf: introURL) {
             isPlayingIntro = true
@@ -172,6 +170,7 @@ struct ContentView: View {
     @State private var currentAnswer: MagicConchAnswer?
     @State private var answerOpacity: Double = 0.0
     @State private var answerScale: CGFloat = 0.85
+    @State private var answerToken: UUID = UUID()
     @State private var bubbles: [Bubble] = []
     @State private var animateBubbles: Bool = false
 
@@ -180,8 +179,8 @@ struct ContentView: View {
 
     private let answers: [MagicConchAnswer] = [
         MagicConchAnswer(text: "כן", spriteName: "ans_yes", audioFileName: "yes", yCenterRef: 1850.0),
-        MagicConchAnswer(text: "לא....", spriteName: "ans_no_long", audioFileName: "no_long", yCenterRef: 1850.0),
-        MagicConchAnswer(text: "לא!", spriteName: "ans_no_sharp", audioFileName: "no_sharp", yCenterRef: 1850.0),
+        MagicConchAnswer(text: "לא....", spriteName: "ans_no_long", audioFileName: "no_long", yCenterRef: 1836.0),
+        MagicConchAnswer(text: "לא!", spriteName: "ans_no_sharp", audioFileName: "no_sharp", yCenterRef: 1836.0),
         MagicConchAnswer(text: "לא.", spriteName: "ans_no", audioFileName: "no", yCenterRef: 1850.0),
         MagicConchAnswer(text: "אני לא חושבת", spriteName: "ans_i_dont_think_so", audioFileName: "i_dont_think_so", yCenterRef: 1838.0),
         MagicConchAnswer(text: "אולי יום אחד", spriteName: "ans_maybe_someday", audioFileName: "maybe_someday", yCenterRef: 1838.0)
@@ -275,7 +274,8 @@ struct ContentView: View {
                     }
                     .onEnded { value in
                         let distance = hypot(value.translation.width, value.translation.height)
-                        withAnimation(.interpolatingSpring(stiffness: 290, damping: 15)) {
+                        // קפיץ חזרה מהיר עם רטט קל למעלה כמו במקור
+                        withAnimation(.interpolatingSpring(mass: 0.65, stiffness: 310, damping: 12)) {
                             dragOffset = .zero
                         }
                         if distance > 24 {
@@ -338,33 +338,44 @@ struct ContentView: View {
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
 
-        let chosen = answers.randomElement()!
-        currentAnswer = chosen
-        answerScale = 0.80
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.68)) {
-            answerOpacity = 1.0
-            answerScale = 1.0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.45) {
-            withAnimation(.easeOut(duration: 0.40)) {
-                answerOpacity = 0.0
-            }
-        }
-
+        // 1. בועות מים עולות מיד עם שחרור הטבעת
         animateBubbles = false
         bubbles = (0..<8).map { i in
             Bubble(
-                xRef: CGFloat.random(in: 560...950),
-                startYRef: CGFloat.random(in: 1020...1280),
-                sizeRef: CGFloat.random(in: 42...108),
-                duration: Double.random(in: 1.55...2.35),
-                delay: Double(i) * 0.06
+                xRef: CGFloat.random(in: 590...920),
+                startYRef: CGFloat.random(in: 1020...1240),
+                sizeRef: CGFloat.random(in: 44...104),
+                duration: Double.random(in: 1.45...2.15),
+                delay: Double(i) * 0.05
             )
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             animateBubbles = true
         }
 
+        // 2. השמעת התשובה + הופעת טקסט התשובה בתיזמון המדויק של המקור (~0.24s אחרי השחרור, למשך ~0.65s)
+        let chosen = answers.randomElement()!
+        let token = UUID()
+        answerToken = token
+        answerOpacity = 0.0
+
         audioManager.playConchAnswer(chosen)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            guard self.answerToken == token else { return }
+            self.currentAnswer = chosen
+            self.answerScale = 0.82
+            withAnimation(.easeOut(duration: 0.12)) {
+                self.answerOpacity = 1.0
+                self.answerScale = 1.0
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+            guard self.answerToken == token else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                self.answerOpacity = 0.0
+            }
+        }
     }
 }
