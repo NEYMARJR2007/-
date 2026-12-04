@@ -76,22 +76,67 @@ struct OutlinedCartoonText: View {
 
 @MainActor
 final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
-    private var bgPlayer: AVAudioPlayer?
+    private let audioEngine = AVAudioEngine()
+    private let bgPlayerNode = AVAudioPlayerNode()
+    private var bgBuffer: AVAudioPCMBuffer?
+    private var isBgLoopScheduled = false
+
     private var voicePlayer: AVAudioPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var didStartIntro = false
     private var isPlayingIntro = false
 
-    func configureSession() {
+    override init() {
+        super.init()
+        // הגדרת סשן שמע פעם אחת בלבד כדי שמוזיקת הרקע לעולם לא תיקטע
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
+
+        setupBackgroundLoopEngine()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+    }
+
+    private func setupBackgroundLoopEngine() {
+        guard let bgURL = findAudioURL(named: "bg_music"),
+              let audioFile = try? AVAudioFile(forReading: bgURL) else {
+            return
+        }
+
+        let format = audioFile.processingFormat
+        let totalFrames = AVAudioFrameCount(audioFile.length)
+        // קיצוץ זעיר של ריפוד AAC בקצוות כדי שהלופ יהיה רציף לחלוטין ללא הפסקה
+        let trimFrames: AVAudioFrameCount = min(1024, totalFrames / 12)
+        let loopFrames = totalFrames > trimFrames * 2 ? (totalFrames - trimFrames * 2) : totalFrames
+
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: loopFrames) else {
+            return
+        }
+
+        audioFile.framePosition = AVAudioFramePosition(trimFrames)
+        try? audioFile.read(into: buffer, frameCount: loopFrames)
+        bgBuffer = buffer
+
+        audioEngine.attach(bgPlayerNode)
+        audioEngine.connect(bgPlayerNode, to: audioEngine.mainMixerNode, format: format)
+        bgPlayerNode.volume = 0.72
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        if isBgLoopScheduled {
+            ensureBackgroundMusicPlaying()
+        }
     }
 
     func playIntroThenMusic() {
         guard !didStartIntro else { return }
         didStartIntro = true
-        configureSession()
 
         if let introURL = findAudioURL(named: "spongebob_intro"),
            let player = try? AVAudioPlayer(contentsOf: introURL) {
@@ -99,33 +144,36 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
             voicePlayer = player
             voicePlayer?.delegate = self
             voicePlayer?.volume = 1.0
+            voicePlayer?.prepareToPlay()
             voicePlayer?.play()
         } else {
-            startBackgroundMusic(volume: 0.75)
+            ensureBackgroundMusicPlaying()
         }
     }
 
-    func startBackgroundMusic(volume: Float = 0.75) {
-        if let player = bgPlayer {
-            player.volume = volume
-            if !player.isPlaying {
-                player.play()
-            }
-            return
+    func ensureBackgroundMusicPlaying() {
+        guard let buffer = bgBuffer else { return }
+
+        if !audioEngine.isRunning {
+            try? audioEngine.start()
         }
-        if let bgURL = findAudioURL(named: "bg_music"),
-           let player = try? AVAudioPlayer(contentsOf: bgURL) {
-            bgPlayer = player
-            bgPlayer?.numberOfLoops = -1
-            bgPlayer?.volume = volume
-            bgPlayer?.play()
+
+        if !isBgLoopScheduled {
+            isBgLoopScheduled = true
+            bgPlayerNode.scheduleBuffer(buffer, at: nil, options: [.loops], completionHandler: nil)
+        }
+
+        if !bgPlayerNode.isPlaying {
+            bgPlayerNode.play()
         }
     }
 
     func playConchAnswer(_ answer: MagicConchAnswer) {
-        configureSession()
-        isPlayingIntro = false
-        startBackgroundMusic(volume: 0.55)
+        // אם המשתמש משך בחוט עוד לפני שבובספוג סיים לדבר, מפעילים מיד גם את מוזיקת הרקע
+        if isPlayingIntro {
+            isPlayingIntro = false
+        }
+        ensureBackgroundMusicPlaying()
 
         if let url = findAudioURL(named: answer.audioFileName),
            let player = try? AVAudioPlayer(contentsOf: url) {
@@ -133,6 +181,7 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
             voicePlayer = player
             voicePlayer?.delegate = self
             voicePlayer?.volume = 1.0
+            voicePlayer?.prepareToPlay()
             voicePlayer?.play()
         } else {
             speechSynthesizer.stopSpeaking(at: .immediate)
@@ -147,9 +196,7 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
         Task { @MainActor in
             if self.isPlayingIntro {
                 self.isPlayingIntro = false
-                self.startBackgroundMusic(volume: 0.75)
-            } else {
-                self.bgPlayer?.volume = 0.75
+                self.ensureBackgroundMusicPlaying()
             }
         }
     }
@@ -250,13 +297,24 @@ struct ContentView: View {
 
     @ViewBuilder
     private func stringAndRingLayer(anchor: CGPoint, ringPos: CGPoint, scale: CGFloat) -> some View {
+        // קו מתאר כהה דק לחוט המשיכה כמו באנימציה המקורית
         Path { path in
             path.move(to: anchor)
             path.addLine(to: ringPos)
         }
         .stroke(
-            Color(red: 0.93, green: 0.72, blue: 0.77),
-            style: StrokeStyle(lineWidth: 11.0 * scale, lineCap: .round)
+            Color(red: 0.24, green: 0.14, blue: 0.16),
+            style: StrokeStyle(lineWidth: 15.0 * scale, lineCap: .round)
+        )
+
+        // החוט הוורוד הפנימי
+        Path { path in
+            path.move(to: anchor)
+            path.addLine(to: ringPos)
+        }
+        .stroke(
+            Color(red: 0.94, green: 0.73, blue: 0.78),
+            style: StrokeStyle(lineWidth: 10.0 * scale, lineCap: .round)
         )
 
         Circle()
@@ -274,7 +332,6 @@ struct ContentView: View {
                     }
                     .onEnded { value in
                         let distance = hypot(value.translation.width, value.translation.height)
-                        // קפיץ חזרה מהיר עם רטט קל למעלה כמו במקור
                         withAnimation(.interpolatingSpring(mass: 0.65, stiffness: 310, damping: 12)) {
                             dragOffset = .zero
                         }
@@ -338,7 +395,6 @@ struct ContentView: View {
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
 
-        // 1. בועות מים עולות מיד עם שחרור הטבעת
         animateBubbles = false
         bubbles = (0..<8).map { i in
             Bubble(
@@ -353,7 +409,6 @@ struct ContentView: View {
             animateBubbles = true
         }
 
-        // 2. השמעת התשובה + הופעת טקסט התשובה בתיזמון המדויק של המקור (~0.24s אחרי השחרור, למשך ~0.65s)
         let chosen = answers.randomElement()!
         let token = UUID()
         answerToken = token
@@ -371,7 +426,7 @@ struct ContentView: View {
             }
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) {
             guard self.answerToken == token else { return }
             withAnimation(.easeOut(duration: 0.22)) {
                 self.answerOpacity = 0.0
