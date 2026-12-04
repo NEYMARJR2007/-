@@ -12,10 +12,42 @@ struct MagicConchAnswer: Identifiable {
 
 struct Bubble: Identifiable {
     let id = UUID()
-    let xOffset: CGFloat
-    let size: CGFloat
+    let xRef: CGFloat
+    let startYRef: CGFloat
+    let sizeRef: CGFloat
     let duration: Double
     let delay: Double
+}
+
+struct GlossyBubbleView: View {
+    let diameter: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        gradient: Gradient(colors: [
+                            Color.white.opacity(0.06),
+                            Color.white.opacity(0.22),
+                            Color.white.opacity(0.58)
+                        ]),
+                        center: .center,
+                        startRadius: diameter * 0.05,
+                        endRadius: diameter * 0.50
+                    )
+                )
+            Circle()
+                .stroke(Color.white.opacity(0.82), lineWidth: max(1.2, diameter * 0.04))
+            // ברק פנימי בחלק העליון-שמאלי של הבועה כמו במקור
+            Circle()
+                .fill(Color.white.opacity(0.72))
+                .frame(width: diameter * 0.24, height: diameter * 0.16)
+                .rotationEffect(.degrees(-32))
+                .offset(x: -diameter * 0.20, y: -diameter * 0.20)
+        }
+        .frame(width: diameter, height: diameter)
+    }
 }
 
 struct OutlinedCartoonText: View {
@@ -49,6 +81,7 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
     private var voicePlayer: AVAudioPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var didStartIntro = false
+    private var isPlayingIntro = false
 
     func configureSession() {
         let session = AVAudioSession.sharedInstance()
@@ -56,25 +89,25 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
         try? session.setActive(true)
     }
 
-    func playIntroAndStartMusic() {
+    func playIntroThenMusic() {
         guard !didStartIntro else { return }
         didStartIntro = true
         configureSession()
 
-        startBackgroundMusic(volume: 0.35)
-
+        // בדיוק כמו במקור: קודם בובספוג מדבר לבד בשקט, ורק כשהוא מסיים מתחילה מוזיקת הרקע!
         if let introURL = findAudioURL(named: "spongebob_intro"),
            let player = try? AVAudioPlayer(contentsOf: introURL) {
+            isPlayingIntro = true
             voicePlayer = player
             voicePlayer?.delegate = self
             voicePlayer?.volume = 1.0
             voicePlayer?.play()
         } else {
-            bgPlayer?.volume = 0.65
+            startBackgroundMusic(volume: 0.75)
         }
     }
 
-    func startBackgroundMusic(volume: Float = 0.60) {
+    func startBackgroundMusic(volume: Float = 0.75) {
         if let player = bgPlayer {
             player.volume = volume
             if !player.isPlaying {
@@ -93,7 +126,8 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
 
     func playConchAnswer(_ answer: MagicConchAnswer) {
         configureSession()
-        startBackgroundMusic(volume: 0.45)
+        isPlayingIntro = false
+        startBackgroundMusic(volume: 0.55)
 
         if let url = findAudioURL(named: answer.audioFileName),
            let player = try? AVAudioPlayer(contentsOf: url) {
@@ -113,7 +147,12 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
-            self.bgPlayer?.volume = 0.65
+            if self.isPlayingIntro {
+                self.isPlayingIntro = false
+                self.startBackgroundMusic(volume: 0.75)
+            } else {
+                self.bgPlayer?.volume = 0.75
+            }
         }
     }
 
@@ -132,6 +171,7 @@ struct ContentView: View {
     @State private var dragOffset: CGSize = .zero
     @State private var currentAnswer: MagicConchAnswer?
     @State private var answerOpacity: Double = 0.0
+    @State private var answerScale: CGFloat = 0.85
     @State private var bubbles: [Bubble] = []
     @State private var animateBubbles: Bool = false
 
@@ -139,11 +179,12 @@ struct ContentView: View {
     private let refH: CGFloat = 2340.0
 
     private let answers: [MagicConchAnswer] = [
-        MagicConchAnswer(text: "כן", spriteName: "ans_yes", audioFileName: "yes", yCenterRef: 1873.0),
-        MagicConchAnswer(text: "לא....", spriteName: "ans_no_long", audioFileName: "no_long", yCenterRef: 1873.0),
-        MagicConchAnswer(text: "לא!", spriteName: "ans_no_sharp", audioFileName: "no_sharp", yCenterRef: 1873.0),
-        MagicConchAnswer(text: "לא.", spriteName: "ans_no", audioFileName: "no", yCenterRef: 1873.0),
-        MagicConchAnswer(text: "אני לא חושבת", spriteName: "ans_i_dont_think_so", audioFileName: "i_dont_think_so", yCenterRef: 1905.0)
+        MagicConchAnswer(text: "כן", spriteName: "ans_yes", audioFileName: "yes", yCenterRef: 1850.0),
+        MagicConchAnswer(text: "לא....", spriteName: "ans_no_long", audioFileName: "no_long", yCenterRef: 1850.0),
+        MagicConchAnswer(text: "לא!", spriteName: "ans_no_sharp", audioFileName: "no_sharp", yCenterRef: 1850.0),
+        MagicConchAnswer(text: "לא.", spriteName: "ans_no", audioFileName: "no", yCenterRef: 1850.0),
+        MagicConchAnswer(text: "אני לא חושבת", spriteName: "ans_i_dont_think_so", audioFileName: "i_dont_think_so", yCenterRef: 1838.0),
+        MagicConchAnswer(text: "אולי יום אחד", spriteName: "ans_maybe_someday", audioFileName: "maybe_someday", yCenterRef: 1838.0)
     ]
 
     private func loadBundleImage(_ name: String) -> UIImage? {
@@ -176,14 +217,13 @@ struct ContentView: View {
                 backgroundLayer(size: geo.size, scale: scale)
                 conchLayer(center: conchCenter, scale: scale)
                 stringAndRingLayer(anchor: anchorPoint, ringPos: ringPosition, scale: scale)
-                bubblesLayer(anchor: anchorPoint, scale: scale)
+                bubblesLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
                 answerLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
             }
         }
         .ignoresSafeArea()
-        .environment(\.layoutDirection, .rightToLeft)
         .onAppear {
-            audioManager.playIntroAndStartMusic()
+            audioManager.playIntroThenMusic()
         }
     }
 
@@ -226,19 +266,19 @@ struct ContentView: View {
             .position(anchor)
 
         ringImageView(scale: scale)
-            .contentShape(Circle().inset(by: -32))
+            .contentShape(Circle().inset(by: -36))
             .position(ringPos)
             .gesture(
-                DragGesture()
+                DragGesture(minimumDistance: 5)
                     .onChanged { value in
                         dragOffset = value.translation
                     }
                     .onEnded { value in
                         let distance = hypot(value.translation.width, value.translation.height)
-                        withAnimation(.interpolatingSpring(stiffness: 270, damping: 14)) {
+                        withAnimation(.interpolatingSpring(stiffness: 290, damping: 15)) {
                             dragOffset = .zero
                         }
-                        if distance > 28 {
+                        if distance > 24 {
                             triggerConchResponse()
                         }
                     }
@@ -260,17 +300,14 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func bubblesLayer(anchor: CGPoint, scale: CGFloat) -> some View {
+    private func bubblesLayer(scale: CGFloat, offsetX: CGFloat, offsetY: CGFloat) -> some View {
         ForEach(bubbles) { bubble in
-            let startY = anchor.y - 20.0 * scale
-            let endY: CGFloat = -50.0
-            let posX = anchor.x + 25.0 * scale + bubble.xOffset
-            Circle()
-                .stroke(Color.white.opacity(0.80), lineWidth: 1.5)
-                .background(Circle().fill(Color.white.opacity(0.24)))
-                .frame(width: bubble.size, height: bubble.size)
-                .position(x: posX, y: animateBubbles ? endY : startY)
-                .opacity(animateBubbles ? 0.0 : 0.95)
+            let startPos = mappedPoint(rx: bubble.xRef, ry: bubble.startYRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
+            let endY: CGFloat = -90.0
+            let diam = bubble.sizeRef * scale
+            GlossyBubbleView(diameter: diam)
+                .position(x: startPos.x, y: animateBubbles ? endY : startPos.y)
+                .opacity(animateBubbles ? 0.0 : 0.96)
                 .animation(.easeOut(duration: bubble.duration).delay(bubble.delay), value: animateBubbles)
         }
     }
@@ -280,6 +317,7 @@ struct ContentView: View {
         if let ans = currentAnswer {
             let pos = mappedPoint(rx: 540.0, ry: ans.yCenterRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
             answerContentView(ans: ans, scale: scale)
+                .scaleEffect(answerScale)
                 .position(pos)
                 .opacity(answerOpacity)
         }
@@ -292,7 +330,7 @@ struct ContentView: View {
                 .resizable()
                 .frame(width: uiImg.size.width * scale, height: uiImg.size.height * scale)
         } else {
-            OutlinedCartoonText(text: ans.text, fontSize: 38)
+            OutlinedCartoonText(text: ans.text, fontSize: 42)
         }
     }
 
@@ -302,11 +340,13 @@ struct ContentView: View {
 
         let chosen = answers.randomElement()!
         currentAnswer = chosen
-        withAnimation(.easeIn(duration: 0.14)) {
+        answerScale = 0.80
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.68)) {
             answerOpacity = 1.0
+            answerScale = 1.0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
-            withAnimation(.easeOut(duration: 0.45)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.45) {
+            withAnimation(.easeOut(duration: 0.40)) {
                 answerOpacity = 0.0
             }
         }
@@ -314,13 +354,14 @@ struct ContentView: View {
         animateBubbles = false
         bubbles = (0..<8).map { i in
             Bubble(
-                xOffset: CGFloat.random(in: -30...60),
-                size: CGFloat.random(in: 12...28),
-                duration: Double.random(in: 1.4...2.2),
-                delay: Double(i) * 0.07
+                xRef: CGFloat.random(in: 560...950),
+                startYRef: CGFloat.random(in: 1020...1280),
+                sizeRef: CGFloat.random(in: 42...108),
+                duration: Double.random(in: 1.55...2.35),
+                delay: Double(i) * 0.06
             )
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
             animateBubbles = true
         }
 
