@@ -21,13 +21,14 @@ struct Bubble: Identifiable {
 struct OutlinedCartoonText: View {
     let text: String
     let fontSize: CGFloat
-    var fillColor: Color = Color(red: 1.0, green: 0.86, blue: 0.14)
-    var strokeColor: Color = Color(red: 0.24, green: 0.16, blue: 0.04)
+
+    private let fillColor = Color(red: 1.0, green: 0.86, blue: 0.14)
+    private let strokeColor = Color(red: 0.24, green: 0.16, blue: 0.04)
 
     var body: some View {
         ZStack {
-            ForEach([-2, -1, 0, 1, 2], id: \.self) { x in
-                ForEach([-2, -1, 0, 1, 2], id: \.self) { y in
+            ForEach([-2, 0, 2], id: \.self) { x in
+                ForEach([-2, 0, 2], id: \.self) { y in
                     Text(text)
                         .font(.system(size: fontSize, weight: .black, design: .rounded))
                         .foregroundColor(strokeColor)
@@ -42,6 +43,7 @@ struct OutlinedCartoonText: View {
     }
 }
 
+@MainActor
 final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var bgPlayer: AVAudioPlayer?
     private var voicePlayer: AVAudioPlayer?
@@ -109,8 +111,10 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
         }
     }
 
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        bgPlayer?.volume = 0.65
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            self.bgPlayer?.volume = 0.65
+        }
     }
 
     private func findAudioURL(named name: String) -> URL? {
@@ -150,124 +154,145 @@ struct ContentView: View {
         return UIImage(named: name)
     }
 
+    private func mappedPoint(rx: CGFloat, ry: CGFloat, scale: CGFloat, offsetX: CGFloat, offsetY: CGFloat) -> CGPoint {
+        CGPoint(x: offsetX + rx * scale, y: offsetY + ry * scale)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let scale = max(geo.size.width / refW, geo.size.height / refH)
             let offsetX = (geo.size.width - refW * scale) / 2.0
             let offsetY = (geo.size.height - refH * scale) / 2.0
 
-            let mapPoint: (CGFloat, CGFloat) -> CGPoint = { rx, ry in
-                CGPoint(x: offsetX + rx * scale, y: offsetY + ry * scale)
-            }
-
-            let conchCenter = mapPoint(545.0, 1190.0)
-            let anchorPoint = mapPoint(548.0, 1047.0)
-            let restingRing = mapPoint(564.0, 976.0)
+            let conchCenter = mappedPoint(rx: 545.0, ry: 1190.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
+            let anchorPoint = mappedPoint(rx: 548.0, ry: 1047.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
+            let restingRing = mappedPoint(rx: 564.0, ry: 976.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
             let ringPosition = CGPoint(
                 x: restingRing.x + dragOffset.width,
                 y: restingRing.y + dragOffset.height
             )
 
             ZStack {
-                if let bgImg = loadBundleImage("bg_clean") {
-                    Image(uiImage: bgImg)
-                        .resizable()
-                        .frame(width: refW * scale, height: refH * scale)
-                        .position(x: geo.size.width / 2.0, y: geo.size.height / 2.0)
-                        .ignoresSafeArea()
-                } else {
-                    Color(red: 0.10, green: 0.45, blue: 0.75).ignoresSafeArea()
-                }
-
-                if let conchImg = loadBundleImage("conch_shell") {
-                    Image(uiImage: conchImg)
-                        .resizable()
-                        .frame(width: 750.0 * scale, height: 1120.0 * scale)
-                        .position(conchCenter)
-                }
-
-                Path { path in
-                    path.move(to: anchorPoint)
-                    path.addLine(to: ringPosition)
-                }
-                .stroke(
-                    Color(red: 0.93, green: 0.72, blue: 0.77),
-                    style: StrokeStyle(lineWidth: 11.0 * scale, lineCap: .round)
-                )
-
-                Circle()
-                    .fill(Color(red: 0.22, green: 0.14, blue: 0.16))
-                    .frame(width: 14.0 * scale, height: 14.0 * scale)
-                    .position(anchorPoint)
-
-                Group {
-                    if let ringImg = loadBundleImage("pull_ring") {
-                        Image(uiImage: ringImg)
-                            .resizable()
-                            .frame(width: 76.0 * scale, height: 76.0 * scale)
-                    } else {
-                        Circle()
-                            .strokeBorder(Color.black, lineWidth: 2)
-                            .background(Circle().stroke(Color.white, lineWidth: 5))
-                            .frame(width: 28, height: 28)
-                    }
-                }
-                .contentShape(Circle().inset(by: -32))
-                .position(ringPosition)
-                .gesture(
-                    DragGesture()
-                        .onChanged { value in
-                            dragOffset = value.translation
-                        }
-                        .onEnded { value in
-                            let distance = hypot(value.translation.width, value.translation.height)
-                            withAnimation(.interpolatingSpring(stiffness: 270, damping: 14)) {
-                                dragOffset = .zero
-                            }
-                            if distance > 28 {
-                                triggerConchResponse()
-                            }
-                        }
-                )
-
-                ForEach(bubbles) { bubble in
-                    Circle()
-                        .stroke(Color.white.opacity(0.80), lineWidth: 1.5)
-                        .background(Circle().fill(Color.white.opacity(0.24)))
-                        .frame(width: bubble.size, height: bubble.size)
-                        .position(
-                            x: anchorPoint.x + 25.0 * scale + bubble.xOffset,
-                            y: animateBubbles ? -50 : anchorPoint.y - 20.0 * scale
-                        )
-                        .opacity(animateBubbles ? 0.0 : 0.95)
-                        .animation(
-                            .easeOut(duration: bubble.duration).delay(bubble.delay),
-                            value: animateBubbles
-                        )
-                }
-
-                if let ans = currentAnswer {
-                    Group {
-                        if let uiImg = loadBundleImage(ans.spriteName) {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .frame(
-                                    width: uiImg.size.width * scale,
-                                    height: uiImg.size.height * scale
-                                )
-                        } else {
-                            OutlinedCartoonText(text: ans.text, fontSize: 38)
-                        }
-                    }
-                    .position(mapPoint(540.0, ans.yCenterRef))
-                    .opacity(answerOpacity)
-                }
+                backgroundLayer(size: geo.size, scale: scale)
+                conchLayer(center: conchCenter, scale: scale)
+                stringAndRingLayer(anchor: anchorPoint, ringPos: ringPosition, scale: scale)
+                bubblesLayer(anchor: anchorPoint, scale: scale)
+                answerLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
             }
         }
         .ignoresSafeArea()
         .environment(\.layoutDirection, .rightToLeft)
         .onAppear {
             audioManager.playIntroAndStartMusic()
+        }
+    }
+
+    @ViewBuilder
+    private func backgroundLayer(size: CGSize, scale: CGFloat) -> some View {
+        if let bgImg = loadBundleImage("bg_clean") {
+            Image(uiImage: bgImg)
+                .resizable()
+                .frame(width: refW * scale, height: refH * scale)
+                .position(x: size.width / 2.0, y: size.height / 2.0)
+        } else {
+            Color(red: 0.10, green: 0.45, blue: 0.75)
+        }
+    }
+
+    @ViewBuilder
+    private func conchLayer(center: CGPoint, scale: CGFloat) -> some View {
+        if let conchImg = loadBundleImage("conch_shell") {
+            Image(uiImage: conchImg)
+                .resizable()
+                .frame(width: 750.0 * scale, height: 1120.0 * scale)
+                .position(center)
+        }
+    }
+
+    @ViewBuilder
+    private func stringAndRingLayer(anchor: CGPoint, ringPos: CGPoint, scale: CGFloat) -> some View {
+        Path { path in
+            path.move(to: anchor)
+            path.addLine(to: ringPos)
+        }
+        .stroke(
+            Color(red: 0.93, green: 0.72, blue: 0.77),
+            style: StrokeStyle(lineWidth: 11.0 * scale, lineCap: .round)
+        )
+
+        Circle()
+            .fill(Color(red: 0.22, green: 0.14, blue: 0.16))
+            .frame(width: 14.0 * scale, height: 14.0 * scale)
+            .position(anchor)
+
+        ringImageView(scale: scale)
+            .contentShape(Circle().inset(by: -32))
+            .position(ringPos)
+            .gesture(
+                DragGesture()
+                    .onChanged { value in
+                        dragOffset = value.translation
+                    }
+                    .onEnded { value in
+                        let distance = hypot(value.translation.width, value.translation.height)
+                        withAnimation(.interpolatingSpring(stiffness: 270, damping: 14)) {
+                            dragOffset = .zero
+                        }
+                        if distance > 28 {
+                            triggerConchResponse()
+                        }
+                    }
+            )
+    }
+
+    @ViewBuilder
+    private func ringImageView(scale: CGFloat) -> some View {
+        if let ringImg = loadBundleImage("pull_ring") {
+            Image(uiImage: ringImg)
+                .resizable()
+                .frame(width: 76.0 * scale, height: 76.0 * scale)
+        } else {
+            Circle()
+                .strokeBorder(Color.black, lineWidth: 2)
+                .background(Circle().stroke(Color.white, lineWidth: 5))
+                .frame(width: 28, height: 28)
+        }
+    }
+
+    @ViewBuilder
+    private func bubblesLayer(anchor: CGPoint, scale: CGFloat) -> some View {
+        ForEach(bubbles) { bubble in
+            let startY = anchor.y - 20.0 * scale
+            let endY: CGFloat = -50.0
+            let posX = anchor.x + 25.0 * scale + bubble.xOffset
+            Circle()
+                .stroke(Color.white.opacity(0.80), lineWidth: 1.5)
+                .background(Circle().fill(Color.white.opacity(0.24)))
+                .frame(width: bubble.size, height: bubble.size)
+                .position(x: posX, y: animateBubbles ? endY : startY)
+                .opacity(animateBubbles ? 0.0 : 0.95)
+                .animation(.easeOut(duration: bubble.duration).delay(bubble.delay), value: animateBubbles)
+        }
+    }
+
+    @ViewBuilder
+    private func answerLayer(scale: CGFloat, offsetX: CGFloat, offsetY: CGFloat) -> some View {
+        if let ans = currentAnswer {
+            let pos = mappedPoint(rx: 540.0, ry: ans.yCenterRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
+            answerContentView(ans: ans, scale: scale)
+                .position(pos)
+                .opacity(answerOpacity)
+        }
+    }
+
+    @ViewBuilder
+    private func answerContentView(ans: MagicConchAnswer, scale: CGFloat) -> some View {
+        if let uiImg = loadBundleImage(ans.spriteName) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .frame(width: uiImg.size.width * scale, height: uiImg.size.height * scale)
+        } else {
+            OutlinedCartoonText(text: ans.text, fontSize: 38)
         }
     }
 
