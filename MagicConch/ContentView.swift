@@ -101,6 +101,25 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioInterruption(_:)),
+            name: AVAudioSession.interruptionNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleAudioInterruption(_ notification: Notification) {
+        guard let info = notification.userInfo,
+              let typeVal = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeVal) else {
+            return
+        }
+        if type == .ended, isBgLoopScheduled {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            ensureBackgroundMusicPlaying()
+        }
     }
 
     private func setupBackgroundLoopEngine() {
