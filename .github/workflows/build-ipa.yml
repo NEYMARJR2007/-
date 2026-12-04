@@ -13,6 +13,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Clean leftover duplicate folders
+        run: |
+          for d in MagicConch-iOS-GitHub*; do
+            if [ -d "$d/MagicConch" ]; then
+              cp -rf "$d/MagicConch/"* MagicConch/
+              [ -f "$d/project.yml" ] && cp -f "$d/project.yml" project.yml
+              rm -rf "$d"
+            fi
+          done
+          rm -rf MagicConch/Sounds MagicConch/Resources MagicConch/Assets.xcassets
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -21,6 +32,7 @@ jobs:
 
       - name: Build Unsigned Release App
         run: |
+          set -o pipefail
           xcodebuild \
             -project MagicConch.xcodeproj \
             -scheme MagicConch \
@@ -30,7 +42,11 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            clean build
+            clean build | tee xcodebuild.log || {
+              echo "=== XCODEBUILD ERRORS ==="
+              grep -E "error:|fatal:" xcodebuild.log || tail -n 60 xcodebuild.log
+              exit 1
+            }
 
       - name: Package IPA
         run: |
