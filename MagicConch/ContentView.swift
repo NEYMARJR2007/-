@@ -2,6 +2,54 @@ import SwiftUI
 import AVFoundation
 import UIKit
 
+enum AssetStore {
+    static let bgClean: UIImage? = load("bg_clean")
+    static let conchShell: UIImage? = load("conch_shell")
+    static let pullRing: UIImage? = load("pull_ring")
+    static let ansYes: UIImage? = load("ans_yes")
+    static let ansNoLong: UIImage? = load("ans_no_long")
+    static let ansNoSharp: UIImage? = load("ans_no_sharp")
+    static let ansNo: UIImage? = load("ans_no")
+    static let ansIDontThinkSo: UIImage? = load("ans_i_dont_think_so")
+    static let ansMaybeSomeday: UIImage? = load("ans_maybe_someday")
+
+    static func sprite(named name: String) -> UIImage? {
+        switch name {
+        case "ans_yes": return ansYes
+        case "ans_no_long": return ansNoLong
+        case "ans_no_sharp": return ansNoSharp
+        case "ans_no": return ansNo
+        case "ans_i_dont_think_so": return ansIDontThinkSo
+        case "ans_maybe_someday": return ansMaybeSomeday
+        default: return load(name)
+        }
+    }
+
+    private static func load(_ name: String) -> UIImage? {
+        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+           let img = UIImage(contentsOfFile: url.path) {
+            return img
+        }
+        return UIImage(named: name)
+    }
+}
+
+/// שכבת רקע UIKit קבועה ואטומה לחלוטין שמונעת כל הבהוב בזמן אנימציות SwiftUI
+struct StaticBackgroundImageView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIImageView {
+        let iv = UIImageView(image: AssetStore.bgClean)
+        iv.contentMode = .scaleAspectFill
+        iv.clipsToBounds = true
+        iv.isOpaque = true
+        iv.backgroundColor = UIColor(red: 0.14, green: 0.52, blue: 0.80, alpha: 1.0)
+        return iv
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {
+        // לעולם לא מעדכנים מחדש את תמונת הרקע בזמן גרירה או אנימציה
+    }
+}
+
 struct MagicConchAnswer: Identifiable {
     let id = UUID()
     let text: String
@@ -10,13 +58,13 @@ struct MagicConchAnswer: Identifiable {
     let yCenterRef: CGFloat
 }
 
-struct Bubble: Identifiable {
-    let id = UUID()
-    let xRef: CGFloat
-    let startYRef: CGFloat
-    let sizeRef: CGFloat
-    let duration: Double
-    let delay: Double
+struct BubbleSlot: Identifiable {
+    let id: Int
+    var xRef: CGFloat
+    var startYRef: CGFloat
+    var sizeRef: CGFloat
+    var duration: Double
+    var delay: Double
 }
 
 struct GlossyBubbleView: View {
@@ -295,13 +343,28 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
 struct ContentView: View {
     @StateObject private var audioManager = ConchAudioManager()
     @State private var dragOffset: CGSize = .zero
-    @State private var currentAnswer: MagicConchAnswer?
+    @State private var displayedAnswer: MagicConchAnswer = MagicConchAnswer(
+        text: "כן",
+        spriteName: "ans_yes",
+        audioFileName: "yes",
+        yCenterRef: 1850.0
+    )
     @State private var answerOpacity: Double = 0.0
-    @State private var answerScale: CGFloat = 0.85
+    @State private var answerScale: CGFloat = 0.88
     @State private var answerToken: UUID = UUID()
-    @State private var isSpeaking: Bool = false
-    @State private var bubbles: [Bubble] = []
-    @State private var animateBubbles: Bool = false
+    @State private var rippleOpacity: Double = 0.0
+    @State private var bubbles: [BubbleSlot] = (0..<8).map { i in
+        BubbleSlot(
+            id: i,
+            xRef: 650 + CGFloat(i) * 32,
+            startYRef: 1120,
+            sizeRef: 64,
+            duration: 1.7,
+            delay: Double(i) * 0.05
+        )
+    }
+    @State private var bubblesProgress: CGFloat = 0.0
+    @State private var bubblesOpacity: Double = 0.0
 
     private let refW: CGFloat = 1080.0
     private let refH: CGFloat = 2340.0
@@ -314,14 +377,6 @@ struct ContentView: View {
         MagicConchAnswer(text: "אני לא חושבת", spriteName: "ans_i_dont_think_so", audioFileName: "i_dont_think_so", yCenterRef: 1838.0),
         MagicConchAnswer(text: "אולי יום אחד", spriteName: "ans_maybe_someday", audioFileName: "maybe_someday", yCenterRef: 1838.0)
     ]
-
-    private func loadBundleImage(_ name: String) -> UIImage? {
-        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
-           let img = UIImage(contentsOfFile: url.path) {
-            return img
-        }
-        return UIImage(named: name)
-    }
 
     private func mappedPoint(rx: CGFloat, ry: CGFloat, scale: CGFloat, offsetX: CGFloat, offsetY: CGFloat) -> CGPoint {
         CGPoint(x: offsetX + rx * scale, y: offsetY + ry * scale)
@@ -344,13 +399,6 @@ struct ContentView: View {
             )
 
             ZStack {
-                Color.black
-                    .ignoresSafeArea()
-                    .zIndex(0)
-
-                backgroundLayer(size: geo.size, scale: scale)
-                    .zIndex(0.5)
-
                 // החוט מצויר מאחורי הקונכייה ומסתיים בדיוק בשפה החיצונית של הטבעת
                 stringLayer(
                     anchor: anchorPoint,
@@ -358,34 +406,32 @@ struct ContentView: View {
                     ringEdgeRadius: ringEdgeRadius,
                     scale: scale
                 )
-                .zIndex(1.0)
 
                 conchLayer(center: conchCenter, scale: scale)
-                    .zIndex(2.0)
 
-                if isSpeaking {
-                    SoundRippleArcsView(scale: scale)
-                        .position(
-                            x: anchorPoint.x + 12.0 * scale,
-                            y: anchorPoint.y - 16.0 * scale
-                        )
-                        .zIndex(2.5)
-                }
+                SoundRippleArcsView(scale: scale)
+                    .position(
+                        x: anchorPoint.x + 12.0 * scale,
+                        y: anchorPoint.y - 16.0 * scale
+                    )
+                    .opacity(rippleOpacity)
+                    .allowsHitTesting(false)
 
                 ringLayer(ringPos: ringPosition, diameter: ringDiameter)
-                    .zIndex(3.0)
 
                 bubblesLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
-                    .compositingGroup()
-                    .zIndex(4.0)
+                    .allowsHitTesting(false)
 
                 answerLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
-                    .compositingGroup()
-                    .zIndex(5.0)
+                    .allowsHitTesting(false)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .background(
+                StaticBackgroundImageView()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .ignoresSafeArea()
+            )
         }
-        .background(Color.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .ignoresSafeArea()
         .onAppear {
             audioManager.playIntroThenMusic()
@@ -393,20 +439,8 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func backgroundLayer(size: CGSize, scale: CGFloat) -> some View {
-        if let bgImg = loadBundleImage("bg_clean") {
-            Image(uiImage: bgImg)
-                .resizable()
-                .frame(width: refW * scale, height: refH * scale)
-                .position(x: size.width / 2.0, y: size.height / 2.0)
-        } else {
-            Color(red: 0.10, green: 0.45, blue: 0.75)
-        }
-    }
-
-    @ViewBuilder
     private func conchLayer(center: CGPoint, scale: CGFloat) -> some View {
-        if let conchImg = loadBundleImage("conch_shell") {
+        if let conchImg = AssetStore.conchShell {
             Image(uiImage: conchImg)
                 .resizable()
                 .frame(width: 750.0 * scale, height: 1120.0 * scale)
@@ -462,7 +496,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func ringImageView(diameter: CGFloat) -> some View {
-        if let ringImg = loadBundleImage("pull_ring") {
+        if let ringImg = AssetStore.pullRing {
             Image(uiImage: ringImg)
                 .resizable()
                 .frame(width: diameter, height: diameter)
@@ -479,28 +513,26 @@ struct ContentView: View {
         ForEach(bubbles) { bubble in
             let startPos = mappedPoint(rx: bubble.xRef, ry: bubble.startYRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
             let endY: CGFloat = -90.0
+            let currentY = startPos.y + (endY - startPos.y) * bubblesProgress
             let diam = bubble.sizeRef * scale
             GlossyBubbleView(diameter: diam)
-                .position(x: startPos.x, y: animateBubbles ? endY : startPos.y)
-                .opacity(animateBubbles ? 0.0 : 0.96)
-                .animation(.easeOut(duration: bubble.duration).delay(bubble.delay), value: animateBubbles)
+                .position(x: startPos.x, y: currentY)
+                .opacity(bubblesOpacity)
         }
     }
 
     @ViewBuilder
     private func answerLayer(scale: CGFloat, offsetX: CGFloat, offsetY: CGFloat) -> some View {
-        if let ans = currentAnswer, answerOpacity > 0.001 {
-            let pos = mappedPoint(rx: 540.0, ry: ans.yCenterRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
-            answerContentView(ans: ans, scale: scale)
-                .scaleEffect(answerScale)
-                .position(pos)
-                .opacity(answerOpacity)
-        }
+        let pos = mappedPoint(rx: 540.0, ry: displayedAnswer.yCenterRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
+        answerContentView(ans: displayedAnswer, scale: scale)
+            .scaleEffect(answerScale)
+            .position(pos)
+            .opacity(answerOpacity)
     }
 
     @ViewBuilder
     private func answerContentView(ans: MagicConchAnswer, scale: CGFloat) -> some View {
-        if let uiImg = loadBundleImage(ans.spriteName) {
+        if let uiImg = AssetStore.sprite(named: ans.spriteName) {
             Image(uiImage: uiImg)
                 .resizable()
                 .frame(width: uiImg.size.width * scale, height: uiImg.size.height * scale)
@@ -513,31 +545,30 @@ struct ContentView: View {
         let generator = UIImpactFeedbackGenerator(style: .medium)
         generator.impactOccurred()
 
-        animateBubbles = false
-        bubbles = (0..<8).map { i in
-            Bubble(
-                xRef: CGFloat.random(in: 590...920),
-                startYRef: CGFloat.random(in: 1020...1240),
-                sizeRef: CGFloat.random(in: 44...104),
-                duration: Double.random(in: 1.45...2.15),
-                delay: Double(i) * 0.05
-            )
+        // איפוס מיידי של הבועות ללא אנימציה ואז הרצה חלקה כלפי מעלה
+        bubblesProgress = 0.0
+        bubblesOpacity = 0.95
+        for i in 0..<bubbles.count {
+            bubbles[i].xRef = CGFloat.random(in: 590...920)
+            bubbles[i].startYRef = CGFloat.random(in: 1020...1240)
+            bubbles[i].sizeRef = CGFloat.random(in: 44...104)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
-            animateBubbles = true
+        withAnimation(.easeOut(duration: 1.75)) {
+            bubblesProgress = 1.0
+            bubblesOpacity = 0.0
         }
 
         let chosen = answers.randomElement()!
         let token = UUID()
         answerToken = token
         answerOpacity = 0.0
-        isSpeaking = true
+        rippleOpacity = 1.0
 
         audioManager.playConchAnswer(chosen)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             guard self.answerToken == token else { return }
-            self.currentAnswer = chosen
+            self.displayedAnswer = chosen
             self.answerScale = 0.88
             withAnimation(.easeOut(duration: 0.12)) {
                 self.answerOpacity = 1.0
@@ -547,15 +578,10 @@ struct ContentView: View {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
             guard self.answerToken == token else { return }
-            self.isSpeaking = false
             withAnimation(.easeOut(duration: 0.18)) {
                 self.answerOpacity = 0.0
+                self.rippleOpacity = 0.0
             }
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
-            guard self.answerToken == token else { return }
-            self.currentAnswer = nil
         }
     }
 }
