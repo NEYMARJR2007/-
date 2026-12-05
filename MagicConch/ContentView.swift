@@ -49,6 +49,71 @@ struct GlossyBubbleView: View {
     }
 }
 
+struct PullStringShape: Shape {
+    let anchor: CGPoint
+    let restingRing: CGPoint
+    var dragOffset: CGSize
+    let ringRadius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(dragOffset.width, dragOffset.height) }
+        set { dragOffset = CGSize(width: newValue.first, height: newValue.second) }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let ringCenter = CGPoint(
+            x: restingRing.x + dragOffset.width,
+            y: restingRing.y + dragOffset.height
+        )
+        let dx = ringCenter.x - anchor.x
+        let dy = ringCenter.y - anchor.y
+        let dist = hypot(dx, dy)
+        let endPoint: CGPoint
+        if dist > ringRadius {
+            let ratio = (dist - ringRadius) / dist
+            endPoint = CGPoint(
+                x: anchor.x + dx * ratio,
+                y: anchor.y + dy * ratio
+            )
+        } else {
+            endPoint = ringCenter
+        }
+
+        var path = Path()
+        path.move(to: anchor)
+        path.addLine(to: endPoint)
+        return path
+    }
+}
+
+struct SoundRippleArcsView: View {
+    let scale: CGFloat
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<2, id: \.self) { idx in
+                Circle()
+                    .trim(from: 0.72, to: 0.94)
+                    .stroke(
+                        Color.white.opacity(pulse ? 0.0 : 0.75),
+                        style: StrokeStyle(lineWidth: 4.5 * scale, lineCap: .round)
+                    )
+                    .frame(
+                        width: (54.0 + CGFloat(idx) * 28.0) * scale,
+                        height: (54.0 + CGFloat(idx) * 28.0) * scale
+                    )
+                    .scaleEffect(pulse ? 1.28 : 0.88)
+            }
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.55).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        }
+    }
+}
+
 struct OutlinedCartoonText: View {
     let text: String
     let fontSize: CGFloat
@@ -88,7 +153,6 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
 
     override init() {
         super.init()
-        // הגדרת סשן שמע פעם אחת בלבד כדי שמוזיקת הרקע לעולם לא תיקטע
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
@@ -130,7 +194,6 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
 
         let format = audioFile.processingFormat
         let totalFrames = AVAudioFrameCount(audioFile.length)
-        // קיצוץ זעיר של ריפוד AAC בקצוות כדי שהלופ יהיה רציף לחלוטין ללא הפסקה
         let trimFrames: AVAudioFrameCount = min(1024, totalFrames / 12)
         let loopFrames = totalFrames > trimFrames * 2 ? (totalFrames - trimFrames * 2) : totalFrames
 
@@ -188,7 +251,6 @@ final class ConchAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate
     }
 
     func playConchAnswer(_ answer: MagicConchAnswer) {
-        // אם המשתמש משך בחוט עוד לפני שבובספוג סיים לדבר, מפעילים מיד גם את מוזיקת הרקע
         if isPlayingIntro {
             isPlayingIntro = false
         }
@@ -237,6 +299,7 @@ struct ContentView: View {
     @State private var answerOpacity: Double = 0.0
     @State private var answerScale: CGFloat = 0.85
     @State private var answerToken: UUID = UUID()
+    @State private var isSpeaking: Bool = false
     @State private var bubbles: [Bubble] = []
     @State private var animateBubbles: Bool = false
 
@@ -272,20 +335,57 @@ struct ContentView: View {
 
             let conchCenter = mappedPoint(rx: 545.0, ry: 1190.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
             let anchorPoint = mappedPoint(rx: 548.0, ry: 1047.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
-            let restingRing = mappedPoint(rx: 564.0, ry: 976.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
+            let restingRing = mappedPoint(rx: 572.0, ry: 972.0, scale: scale, offsetX: offsetX, offsetY: offsetY)
+            let ringDiameter = 104.0 * scale
+            let ringEdgeRadius = 43.0 * scale
             let ringPosition = CGPoint(
                 x: restingRing.x + dragOffset.width,
                 y: restingRing.y + dragOffset.height
             )
 
             ZStack {
+                Color.black
+                    .ignoresSafeArea()
+                    .zIndex(0)
+
                 backgroundLayer(size: geo.size, scale: scale)
+                    .zIndex(0.5)
+
+                // החוט מצויר מאחורי הקונכייה ומסתיים בדיוק בשפה החיצונית של הטבעת
+                stringLayer(
+                    anchor: anchorPoint,
+                    restingRing: restingRing,
+                    ringEdgeRadius: ringEdgeRadius,
+                    scale: scale
+                )
+                .zIndex(1.0)
+
                 conchLayer(center: conchCenter, scale: scale)
-                stringAndRingLayer(anchor: anchorPoint, ringPos: ringPosition, scale: scale)
+                    .zIndex(2.0)
+
+                if isSpeaking {
+                    SoundRippleArcsView(scale: scale)
+                        .position(
+                            x: anchorPoint.x + 12.0 * scale,
+                            y: anchorPoint.y - 16.0 * scale
+                        )
+                        .zIndex(2.5)
+                }
+
+                ringLayer(ringPos: ringPosition, diameter: ringDiameter)
+                    .zIndex(3.0)
+
                 bubblesLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
+                    .compositingGroup()
+                    .zIndex(4.0)
+
                 answerLayer(scale: scale, offsetX: offsetX, offsetY: offsetY)
+                    .compositingGroup()
+                    .zIndex(5.0)
             }
         }
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
         .ignoresSafeArea()
         .onAppear {
             audioManager.playIntroThenMusic()
@@ -315,33 +415,32 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func stringAndRingLayer(anchor: CGPoint, ringPos: CGPoint, scale: CGFloat) -> some View {
-        // קו מתאר כהה דק לחוט המשיכה כמו באנימציה המקורית
-        Path { path in
-            path.move(to: anchor)
-            path.addLine(to: ringPos)
-        }
-        .stroke(
-            Color(red: 0.24, green: 0.14, blue: 0.16),
-            style: StrokeStyle(lineWidth: 15.0 * scale, lineCap: .round)
+    private func stringLayer(anchor: CGPoint, restingRing: CGPoint, ringEdgeRadius: CGFloat, scale: CGFloat) -> some View {
+        let stringShape = PullStringShape(
+            anchor: anchor,
+            restingRing: restingRing,
+            dragOffset: dragOffset,
+            ringRadius: ringEdgeRadius
         )
 
-        // החוט הוורוד הפנימי
-        Path { path in
-            path.move(to: anchor)
-            path.addLine(to: ringPos)
+        ZStack {
+            stringShape
+                .stroke(
+                    Color(red: 0.24, green: 0.14, blue: 0.16),
+                    style: StrokeStyle(lineWidth: 16.0 * scale, lineCap: .round)
+                )
+
+            stringShape
+                .stroke(
+                    Color(red: 0.94, green: 0.73, blue: 0.78),
+                    style: StrokeStyle(lineWidth: 10.5 * scale, lineCap: .round)
+                )
         }
-        .stroke(
-            Color(red: 0.94, green: 0.73, blue: 0.78),
-            style: StrokeStyle(lineWidth: 10.0 * scale, lineCap: .round)
-        )
+    }
 
-        Circle()
-            .fill(Color(red: 0.22, green: 0.14, blue: 0.16))
-            .frame(width: 14.0 * scale, height: 14.0 * scale)
-            .position(anchor)
-
-        ringImageView(scale: scale)
+    @ViewBuilder
+    private func ringLayer(ringPos: CGPoint, diameter: CGFloat) -> some View {
+        ringImageView(diameter: diameter)
             .contentShape(Circle().inset(by: -36))
             .position(ringPos)
             .gesture(
@@ -351,7 +450,7 @@ struct ContentView: View {
                     }
                     .onEnded { value in
                         let distance = hypot(value.translation.width, value.translation.height)
-                        withAnimation(.interpolatingSpring(mass: 0.65, stiffness: 310, damping: 12)) {
+                        withAnimation(.interpolatingSpring(mass: 0.45, stiffness: 460, damping: 24)) {
                             dragOffset = .zero
                         }
                         if distance > 24 {
@@ -362,16 +461,16 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func ringImageView(scale: CGFloat) -> some View {
+    private func ringImageView(diameter: CGFloat) -> some View {
         if let ringImg = loadBundleImage("pull_ring") {
             Image(uiImage: ringImg)
                 .resizable()
-                .frame(width: 76.0 * scale, height: 76.0 * scale)
+                .frame(width: diameter, height: diameter)
         } else {
             Circle()
                 .strokeBorder(Color.black, lineWidth: 2)
-                .background(Circle().stroke(Color.white, lineWidth: 5))
-                .frame(width: 28, height: 28)
+                .background(Circle().stroke(Color.white, lineWidth: 6))
+                .frame(width: diameter, height: diameter)
         }
     }
 
@@ -390,7 +489,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func answerLayer(scale: CGFloat, offsetX: CGFloat, offsetY: CGFloat) -> some View {
-        if let ans = currentAnswer {
+        if let ans = currentAnswer, answerOpacity > 0.001 {
             let pos = mappedPoint(rx: 540.0, ry: ans.yCenterRef, scale: scale, offsetX: offsetX, offsetY: offsetY)
             answerContentView(ans: ans, scale: scale)
                 .scaleEffect(answerScale)
@@ -432,24 +531,31 @@ struct ContentView: View {
         let token = UUID()
         answerToken = token
         answerOpacity = 0.0
+        isSpeaking = true
 
         audioManager.playConchAnswer(chosen)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
             guard self.answerToken == token else { return }
             self.currentAnswer = chosen
-            self.answerScale = 0.82
+            self.answerScale = 0.88
             withAnimation(.easeOut(duration: 0.12)) {
                 self.answerOpacity = 1.0
                 self.answerScale = 1.0
             }
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
             guard self.answerToken == token else { return }
-            withAnimation(.easeOut(duration: 0.22)) {
+            self.isSpeaking = false
+            withAnimation(.easeOut(duration: 0.18)) {
                 self.answerOpacity = 0.0
             }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+            guard self.answerToken == token else { return }
+            self.currentAnswer = nil
         }
     }
 }
